@@ -1,53 +1,61 @@
 import os
-import queue
 import tempfile
 import numpy as np
 import sounddevice as sd
 from scipy.io.wavfile import write
 from faster_whisper import WhisperModel
 
-SAMPLE_RATE = 16000
+DEVICE_ID = 19
+DURATION = 5
 CHANNELS = 1
-DURATION = 5  # segundos
-MODEL_SIZE = "base"   # prueba también: tiny, small
-
-audio_queue = queue.Queue()
+MODEL_SIZE = "base"
 
 
-def audio_callback(indata, frames, time, status):
-    if status:
-        print(f"[WARN] {status}")
-    audio_queue.put(indata.copy())
+def get_sample_rate(device_id):
+    device_info = sd.query_devices(device_id)
+    print("🎙️ Dispositivo usado:")
+    print(device_info)
+
+    return int(device_info["default_samplerate"])
 
 
-def record_audio(duration=DURATION, sample_rate=SAMPLE_RATE):
-    print("🎤 Grabando...")
-    chunks = []
+def record_audio(duration=DURATION, device_id=DEVICE_ID):
+    sample_rate = get_sample_rate(device_id)
 
-    with sd.InputStream(
+    print(f"🎤 Grabando durante {duration} segundos...")
+    print(f"Frecuencia usada: {sample_rate} Hz")
+
+    audio = sd.rec(
+        int(duration * sample_rate),
         samplerate=sample_rate,
         channels=CHANNELS,
         dtype="float32",
-        callback=audio_callback
-    ):
-        num_blocks = int(duration * 10) 
-        for _ in range(num_blocks):
-            chunk = audio_queue.get()
-            chunks.append(chunk)
+        device=device_id
+    )
 
-    audio = np.concatenate(chunks, axis=0)
-    return audio
+    sd.wait()
+
+    volume = np.max(np.abs(audio))
+    print(f"🔊 Volumen máximo detectado: {volume}")
+
+    if volume < 0.001:
+        print("⚠️ No parece haber entrado audio. Revisa micro/permisos/dispositivo.")
+
+    return audio, sample_rate
 
 
-def save_wav(audio, sample_rate=SAMPLE_RATE):
+def save_wav(audio, sample_rate):
+    audio = np.clip(audio, -1.0, 1.0)
     audio_int16 = np.int16(audio * 32767)
+
     temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")
     write(temp_file.name, sample_rate, audio_int16)
+
     return temp_file.name
 
 
 def transcribe_audio(file_path):
-    print("🧠 Cargando modelo...")
+    print("🧠 Cargando modelo Whisper...")
     model = WhisperModel(MODEL_SIZE, device="cpu", compute_type="int8")
 
     print("✍️ Transcribiendo...")
@@ -58,6 +66,7 @@ def transcribe_audio(file_path):
     )
 
     text = " ".join(segment.text.strip() for segment in segments)
+
     return text, info
 
 
@@ -65,16 +74,20 @@ def main():
     print("Pulsa Enter y habla durante 5 segundos.")
     input()
 
-    audio = record_audio()
-    wav_path = save_wav(audio)
+    audio, sample_rate = record_audio()
+    wav_path = save_wav(audio, sample_rate)
+
+    print(f"📁 Audio temporal guardado en: {wav_path}")
 
     try:
         text, info = transcribe_audio(wav_path)
+
         print("\n===== RESULTADO =====")
         print(text if text else "[No se detectó voz]")
         print("=====================")
         print(f"Idioma detectado: {info.language}")
         print(f"Probabilidad idioma: {info.language_probability:.3f}")
+
     finally:
         if os.path.exists(wav_path):
             os.remove(wav_path)
