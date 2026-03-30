@@ -6,9 +6,9 @@ from scipy.io.wavfile import write
 from faster_whisper import WhisperModel
 
 DEVICE_ID = 19
-DURATION = 5
+DURATION = 10
 CHANNELS = 1
-MODEL_SIZE = "base"
+MODEL_SIZE = "medium"
 
 
 def get_sample_rate(device_id):
@@ -60,9 +60,13 @@ def transcribe_audio(file_path):
 
     print("✍️ Transcribiendo...")
     segments, info = model.transcribe(
-        file_path,
-        language="es",
-        vad_filter=True
+    file_path,
+    language="es",
+    vad_filter=False,
+    beam_size=5,
+    best_of=5,
+    temperature=0.0,
+    condition_on_previous_text=True
     )
 
     text = " ".join(segment.text.strip() for segment in segments)
