@@ -1,31 +1,47 @@
-import os
-from dotenv import load_dotenv
+import requests
 import streamlit as st
-from openai import OpenAI
 
-# ----------------------------
-# Configuración inicial
-# ----------------------------
-load_dotenv()
-
-api_key = os.getenv("OPENAI_API_KEY")
-if not api_key:
-    raise ValueError("No se encontró OPENAI_API_KEY en el archivo .env")
-
-client = OpenAI(api_key=api_key)
+OLLAMA_URL = "http://localhost:11434/api/chat"
 
 st.set_page_config(
-    page_title="Mi Chatbot",
-    page_icon="🤖",
+    page_title="Mi Chatbot Local",
+    page_icon="🦙",
     layout="centered"
 )
 
-st.title("🤖 Mi Chatbot en Streamlit")
-st.caption("Base simple para crear tu propio asistente")
+st.title("🦙 Mi Chatbot Local con Llama")
+st.caption("Chatbot usando Ollama/Llama en local, sin tokens de OpenAI")
 
-# ----------------------------
-# Sidebar
-# ----------------------------
+def call_llama(messages, model="llama3:8b", temperature=0.7):
+    prompt = ""
+
+    for m in messages:
+        if m["role"] == "system":
+            prompt += f"Sistema: {m['content']}\n\n"
+        elif m["role"] == "user":
+            prompt += f"Usuario: {m['content']}\n\n"
+        elif m["role"] == "assistant":
+            prompt += f"Asistente: {m['content']}\n\n"
+
+    prompt += "Asistente:"
+
+    response = requests.post(
+        "http://localhost:11434/api/generate",
+        json={
+            "model": model,
+            "prompt": prompt,
+            "stream": False,
+            "options": {
+                "temperature": temperature
+            }
+        },
+        timeout=120
+    )
+
+    response.raise_for_status()
+    return response.json()["response"]
+
+
 with st.sidebar:
     st.header("Configuración")
 
@@ -36,8 +52,15 @@ with st.sidebar:
     )
 
     model_name = st.selectbox(
-        "Modelo",
-        options=["gpt-4.1-mini", "gpt-4.1", "gpt-5-mini"],
+        "Modelo local",
+        options=[
+            "llama3",
+            "llama3.1",
+            "llama3.2",
+            "mistral",
+            "phi3",
+            "llama3:8b"
+        ],
         index=0
     )
 
@@ -53,26 +76,19 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# ----------------------------
-# Estado de sesión
-# ----------------------------
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-# ----------------------------
-# Mostrar historial
-# ----------------------------
+
 for message in st.session_state.messages:
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
 
-# ----------------------------
-# Entrada del usuario
-# ----------------------------
+
 user_prompt = st.chat_input("Escribe tu mensaje...")
 
 if user_prompt:
-    # Mostrar mensaje del usuario
     st.session_state.messages.append({
         "role": "user",
         "content": user_prompt
@@ -81,22 +97,22 @@ if user_prompt:
     with st.chat_message("user"):
         st.markdown(user_prompt)
 
-    # Construir contexto
     conversation = [
-        {"role": "system", "content": system_prompt}
+        {
+            "role": "system",
+            "content": system_prompt
+        }
     ] + st.session_state.messages
 
-    # Generar respuesta
     with st.chat_message("assistant"):
         with st.spinner("Pensando..."):
             try:
-                response = client.chat.completions.create(
-                    model=model_name,
+                assistant_reply = call_llama(
                     messages=conversation,
+                    model=model_name,
                     temperature=temperature
                 )
 
-                assistant_reply = response.choices[0].message.content
                 st.markdown(assistant_reply)
 
                 st.session_state.messages.append({
@@ -104,11 +120,24 @@ if user_prompt:
                     "content": assistant_reply
                 })
 
-            except Exception as e:
-                error_msg = f"Error al generar respuesta: {e}"
+            except requests.exceptions.ConnectionError:
+                error_msg = (
+                    "No se pudo conectar con Ollama. "
+                    "Asegúrate de que Ollama está abierto y ejecutándose."
+                )
                 st.error(error_msg)
 
-                st.session_state.messages.append({
-                    "role": "assistant",
-                    "content": error_msg
-                })
+            except requests.exceptions.HTTPError as e:
+                error_msg = f"Error HTTP al llamar a Ollama: {e}"
+                st.error(error_msg)
+
+            except KeyError:
+                error_msg = (
+                    "Ollama respondió, pero el formato de respuesta no era el esperado. "
+                    "Comprueba que el modelo existe."
+                )
+                st.error(error_msg)
+
+            except Exception as e:
+                error_msg = f"Error inesperado: {e}"
+                st.error(error_msg)
