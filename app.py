@@ -1,7 +1,17 @@
+import json
 import requests
 import streamlit as st
+import pyttsx3
 
-OLLAMA_URL = "http://localhost:11434/api/chat"
+def speak_text(text):
+    engine = pyttsx3.init()
+    engine.setProperty("rate", 170)
+    engine.setProperty("volume", 1.0)
+    engine.say(text)
+    engine.runAndWait()
+
+OLLAMA_GENERATE_URL = "http://localhost:11434/api/generate"
+MODEL_DEFAULT = "llama3:8b"
 
 st.set_page_config(
     page_title="Mi Chatbot Local",
@@ -10,55 +20,64 @@ st.set_page_config(
 )
 
 st.title("🦙 Mi Chatbot Local con Llama")
-st.caption("Chatbot usando Ollama/Llama en local, sin tokens de OpenAI")
+st.caption("Chatbot local usando Ollama/Llama sin tokens de OpenAI")
 
-def call_llama(messages, model="llama3:8b", temperature=0.7):
+
+# ----------------------------
+# Construcción del prompt
+# ----------------------------
+def build_prompt(messages):
     prompt = ""
 
     for m in messages:
-        if m["role"] == "system":
-            prompt += f"Sistema: {m['content']}\n\n"
-        elif m["role"] == "user":
-            prompt += f"Usuario: {m['content']}\n\n"
-        elif m["role"] == "assistant":
-            prompt += f"Asistente: {m['content']}\n\n"
+        role = m["role"]
+        content = m["content"]
 
-    prompt += "Asistente:"
+        if role == "system":
+            prompt += f"[Sistema]\n{content}\n\n"
+        elif role == "user":
+            prompt += f"[Usuario]\n{content}\n\n"
+        elif role == "assistant":
+            prompt += f"[Asistente]\n{content}\n\n"
 
+    prompt += "[Asistente]\n"
+    return prompt
+
+
+def stream_llama(prompt, model=MODEL_DEFAULT, temperature=0.7):
     response = requests.post(
-        "http://localhost:11434/api/generate",
+        OLLAMA_GENERATE_URL,
         json={
             "model": model,
             "prompt": prompt,
-            "stream": False,
+            "stream": True,
             "options": {
                 "temperature": temperature
             }
         },
+        stream=True,
         timeout=120
     )
 
     response.raise_for_status()
-    return response.json()["response"]
 
+    for line in response.iter_lines():
+        if line:
+            data = json.loads(line.decode("utf-8"))
+            yield data.get("response", "")
 
 with st.sidebar:
     st.header("Configuración")
 
     system_prompt = st.text_area(
         "Prompt del sistema",
-        value="Eres un asistente útil, claro y especializado en programación.",
-        height=120
+        value="Eres un asistente útil, claro y especializado en programación. Responde en español.",
+        height=140
     )
 
     model_name = st.selectbox(
         "Modelo local",
         options=[
-            "llama3",
-            "llama3.1",
-            "llama3.2",
-            "mistral",
-            "phi3",
             "llama3:8b"
         ],
         index=0
@@ -104,40 +123,33 @@ if user_prompt:
         }
     ] + st.session_state.messages
 
+    prompt = build_prompt(conversation)
+
     with st.chat_message("assistant"):
-        with st.spinner("Pensando..."):
-            try:
-                assistant_reply = call_llama(
-                    messages=conversation,
-                    model=model_name,
-                    temperature=temperature
-                )
+        placeholder = st.empty()
+        full_response = ""
 
-                st.markdown(assistant_reply)
+        try:
+            for token in stream_llama(
+                prompt=prompt,
+                model=model_name,
+                temperature=temperature
+            ):
+                full_response += token
+                placeholder.markdown(full_response)
 
-                st.session_state.messages.append({
-                    "role": "assistant",
-                    "content": assistant_reply
-                })
+            st.session_state.messages.append({
+                "role": "assistant",
+                "content": full_response
+            })
 
-            except requests.exceptions.ConnectionError:
-                error_msg = (
-                    "No se pudo conectar con Ollama. "
-                    "Asegúrate de que Ollama está abierto y ejecutándose."
-                )
-                st.error(error_msg)
+            speak_text(full_response)
 
-            except requests.exceptions.HTTPError as e:
-                error_msg = f"Error HTTP al llamar a Ollama: {e}"
-                st.error(error_msg)
+        except requests.exceptions.ConnectionError:
+            st.error("No se pudo conectar con Ollama. Comprueba que Ollama está abierto.")
 
-            except KeyError:
-                error_msg = (
-                    "Ollama respondió, pero el formato de respuesta no era el esperado. "
-                    "Comprueba que el modelo existe."
-                )
-                st.error(error_msg)
+        except requests.exceptions.HTTPError as e:
+            st.error(f"Error HTTP al llamar a Ollama: {e}")
 
-            except Exception as e:
-                error_msg = f"Error inesperado: {e}"
-                st.error(error_msg)
+        except Exception as e:
+            st.error(f"Error inesperado: {e}")
