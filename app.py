@@ -1,14 +1,7 @@
 import json
+import html
 import requests
 import streamlit as st
-import pyttsx3
-
-def speak_text(text):
-    engine = pyttsx3.init()
-    engine.setProperty("rate", 170)
-    engine.setProperty("volume", 1.0)
-    engine.say(text)
-    engine.runAndWait()
 
 OLLAMA_GENERATE_URL = "http://localhost:11434/api/generate"
 MODEL_DEFAULT = "llama3:8b"
@@ -20,12 +13,9 @@ st.set_page_config(
 )
 
 st.title("🦙 Mi Chatbot Local con Llama")
-st.caption("Chatbot local usando Ollama/Llama sin tokens de OpenAI")
+st.caption("Chatbot local con Ollama/Llama + voz del navegador")
 
 
-# ----------------------------
-# Construcción del prompt
-# ----------------------------
 def build_prompt(messages):
     prompt = ""
 
@@ -66,6 +56,28 @@ def stream_llama(prompt, model=MODEL_DEFAULT, temperature=0.7):
             data = json.loads(line.decode("utf-8"))
             yield data.get("response", "")
 
+
+def speak_in_browser(text):
+    safe_text = html.escape(text).replace("\n", " ")
+
+    st.components.v1.html(
+        f"""
+        <script>
+            const text = `{safe_text}`;
+            const msg = new SpeechSynthesisUtterance(text);
+            msg.lang = "es-ES";
+            msg.rate = 1.0;
+            msg.pitch = 1.0;
+            msg.volume = 1.0;
+
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(msg);
+        </script>
+        """,
+        height=0
+    )
+
+
 with st.sidebar:
     st.header("Configuración")
 
@@ -77,9 +89,7 @@ with st.sidebar:
 
     model_name = st.selectbox(
         "Modelo local",
-        options=[
-            "llama3:8b"
-        ],
+        options=["llama3:8b"],
         index=0
     )
 
@@ -89,6 +99,11 @@ with st.sidebar:
         max_value=1.5,
         value=0.7,
         step=0.1
+    )
+
+    voice_enabled = st.checkbox(
+        "🔊 Leer respuestas en voz alta",
+        value=True
     )
 
     if st.button("🗑️ Borrar conversación"):
@@ -143,7 +158,8 @@ if user_prompt:
                 "content": full_response
             })
 
-            speak_text(full_response)
+            if voice_enabled and full_response.strip():
+                speak_in_browser(full_response)
 
         except requests.exceptions.ConnectionError:
             st.error("No se pudo conectar con Ollama. Comprueba que Ollama está abierto.")
