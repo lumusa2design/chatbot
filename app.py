@@ -58,20 +58,45 @@ def stream_llama(prompt, model=MODEL_DEFAULT, temperature=0.7):
 
 
 def speak_in_browser(text):
+    import html
+
     safe_text = html.escape(text).replace("\n", " ")
 
     st.components.v1.html(
         f"""
         <script>
-            const text = `{safe_text}`;
-            const msg = new SpeechSynthesisUtterance(text);
-            msg.lang = "es-ES";
-            msg.rate = 1.0;
-            msg.pitch = 1.0;
-            msg.volume = 1.0;
+        const text = `{safe_text}`;
+        const synth = window.speechSynthesis;
 
-            window.speechSynthesis.cancel();
-            window.speechSynthesis.speak(msg);
+        function speak() {{
+            const voices = synth.getVoices();
+
+            // Busca una voz buena en español
+            let voice = voices.find(v => v.lang === "es-ES" && v.name.includes("Google"));
+
+            if (!voice) {{
+                voice = voices.find(v => v.lang.startsWith("es"));
+            }}
+
+            const msg = new SpeechSynthesisUtterance(text);
+            msg.voice = voice;
+            msg.lang = "es-ES";
+
+            // Ajustes clave
+            msg.rate = 1.05;
+            msg.pitch = 1.1;
+            msg.volume = 1;
+
+            synth.cancel();
+            synth.speak(msg);
+        }}
+
+        // Espera a que carguen las voces
+        if (speechSynthesis.getVoices().length === 0) {{
+            speechSynthesis.onvoiceschanged = speak;
+        }} else {{
+            speak();
+        }}
         </script>
         """,
         height=0
