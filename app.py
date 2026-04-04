@@ -1,44 +1,70 @@
 import json
-import html
+import os
+import re
+import tempfile
 import requests
 import streamlit as st
+from dotenv import load_dotenv
 
-OLLAMA_GENERATE_URL = "http://localhost:11434/api/generate"
-MODEL_DEFAULT = "llama3:8b"
+# ----------------------------
+# Configuración
+# ----------------------------
+from pathlib import Path
+from dotenv import load_dotenv
+
+env_path = Path(__file__).resolve().parent / ".env"
+load_dotenv(dotenv_path=env_path)
+
+print("ENV PATH:", env_path)
+print("KEY:", os.getenv("ELEVENLABS_API_KEY"))
+
+ELEVEN_API_KEY = os.getenv("ELEVENLABS_API_KEY")
+if not ELEVEN_API_KEY:
+    raise ValueError("Falta ELEVENLABS_API_KEY en .env")
+
+
+OLLAMA_URL = "http://localhost:11434/api/generate"
+MODEL = "llama3:8b"
+
+ELEVEN_VOICE_ID = "JBFqnCBsd6RMkjVDRZzb"
+ELEVEN_MODEL_ID = "eleven_multilingual_v2"
 
 st.set_page_config(
-    page_title="Mi Chatbot Local",
-    page_icon="🦙",
+    page_title="Prometeo",
+    page_icon="🔥",
     layout="centered"
 )
 
-st.title("🦙 Mi Chatbot Local con Llama")
-st.caption("Chatbot local con Ollama/Llama + voz del navegador")
+st.title("🔥 Prometeo")
+st.caption("Llama local + voz estilo Jarvis")
 
 
+# ----------------------------
+# Prompt
+# ----------------------------
 def build_prompt(messages):
     prompt = ""
 
     for m in messages:
-        role = m["role"]
-        content = m["content"]
-
-        if role == "system":
-            prompt += f"[Sistema]\n{content}\n\n"
-        elif role == "user":
-            prompt += f"[Usuario]\n{content}\n\n"
-        elif role == "assistant":
-            prompt += f"[Asistente]\n{content}\n\n"
+        if m["role"] == "system":
+            prompt += f"[Sistema]\n{m['content']}\n\n"
+        elif m["role"] == "user":
+            prompt += f"[Usuario]\n{m['content']}\n\n"
+        elif m["role"] == "assistant":
+            prompt += f"[Asistente]\n{m['content']}\n\n"
 
     prompt += "[Asistente]\n"
     return prompt
 
 
-def stream_llama(prompt, model=MODEL_DEFAULT, temperature=0.7):
+# ----------------------------
+# Ollama streaming
+# ----------------------------
+def stream_llama(prompt, temperature=0.7):
     response = requests.post(
-        OLLAMA_GENERATE_URL,
+        OLLAMA_URL,
         json={
-            "model": model,
+            "model": MODEL,
             "prompt": prompt,
             "stream": True,
             "options": {
@@ -57,65 +83,65 @@ def stream_llama(prompt, model=MODEL_DEFAULT, temperature=0.7):
             yield data.get("response", "")
 
 
-def speak_in_browser(text):
-    import html
+# ----------------------------
+# ElevenLabs TTS
+# ----------------------------
+def generate_voice_audio(text):
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVEN_VOICE_ID}"
 
-    safe_text = html.escape(text).replace("\n", " ")
+    headers = {
+        "xi-api-key": ELEVEN_API_KEY,
+        "Content-Type": "application/json",
+        "Accept": "audio/mpeg"
+    }
 
-    st.components.v1.html(
-        f"""
-        <script>
-        const text = `{safe_text}`;
-        const synth = window.speechSynthesis;
+    payload = {
+        "text": text,
+        "model_id": ELEVEN_MODEL_ID,
+        "voice_settings": {
+            "stability": 0.45,
+            "similarity_boost": 0.85,
+            "style": 0.35,
+            "use_speaker_boost": True
+        }
+    }
 
-        function speak() {{
-            const voices = synth.getVoices();
-
-            // Busca una voz buena en español
-            let voice = voices.find(v => v.lang === "es-ES" && v.name.includes("Google"));
-
-            if (!voice) {{
-                voice = voices.find(v => v.lang.startsWith("es"));
-            }}
-
-            const msg = new SpeechSynthesisUtterance(text);
-            msg.voice = voice;
-            msg.lang = "es-ES";
-
-            // Ajustes clave
-            msg.rate = 1.05;
-            msg.pitch = 1.1;
-            msg.volume = 1;
-
-            synth.cancel();
-            synth.speak(msg);
-        }}
-
-        // Espera a que carguen las voces
-        if (speechSynthesis.getVoices().length === 0) {{
-            speechSynthesis.onvoiceschanged = speak;
-        }} else {{
-            speak();
-        }}
-        </script>
-        """,
-        height=0
+    response = requests.post(
+        url,
+        headers=headers,
+        json=payload,
+        timeout=120
     )
 
+    response.raise_for_status()
+    return response.content
 
+
+def play_voice(text):
+    if not text.strip():
+        return
+
+    audio_bytes = generate_voice_audio(text)
+    st.audio(audio_bytes, format="audio/mp3", autoplay=True)
+
+
+def split_sentences(text):
+    return re.split(r"(?<=[.!?])\s+", text)
+
+
+# ----------------------------
+# Sidebar
+# ----------------------------
 with st.sidebar:
     st.header("Configuración")
 
     system_prompt = st.text_area(
         "Prompt del sistema",
-        value="Eres un asistente útil, claro y especializado en programación. Responde en español.",
+        value=(
+            "Eres Prometeo, un asistente inteligente, claro, elegante y profesional. "
+            "Respondes en español de forma natural, útil y directa."
+        ),
         height=140
-    )
-
-    model_name = st.selectbox(
-        "Modelo local",
-        options=["llama3:8b"],
-        index=0
     )
 
     temperature = st.slider(
@@ -126,26 +152,32 @@ with st.sidebar:
         step=0.1
     )
 
-    voice_enabled = st.checkbox(
-        "🔊 Leer respuestas en voz alta",
-        value=True
-    )
+    voice_enabled = st.checkbox("🔊 Voz activa", value=True)
 
-    if st.button("🗑️ Borrar conversación"):
+    if st.button("🗑️ Reset"):
         st.session_state.messages = []
         st.rerun()
 
 
+# ----------------------------
+# Estado
+# ----------------------------
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
 
-for message in st.session_state.messages:
-    with st.chat_message(message["role"]):
-        st.markdown(message["content"])
+# ----------------------------
+# Historial
+# ----------------------------
+for m in st.session_state.messages:
+    with st.chat_message(m["role"]):
+        st.markdown(m["content"])
 
 
-user_prompt = st.chat_input("Escribe tu mensaje...")
+# ----------------------------
+# Chat
+# ----------------------------
+user_prompt = st.chat_input("Escribe algo...")
 
 if user_prompt:
     st.session_state.messages.append({
@@ -157,10 +189,7 @@ if user_prompt:
         st.markdown(user_prompt)
 
     conversation = [
-        {
-            "role": "system",
-            "content": system_prompt
-        }
+        {"role": "system", "content": system_prompt}
     ] + st.session_state.messages
 
     prompt = build_prompt(conversation)
@@ -170,11 +199,7 @@ if user_prompt:
         full_response = ""
 
         try:
-            for token in stream_llama(
-                prompt=prompt,
-                model=model_name,
-                temperature=temperature
-            ):
+            for token in stream_llama(prompt, temperature):
                 full_response += token
                 placeholder.markdown(full_response)
 
@@ -183,14 +208,14 @@ if user_prompt:
                 "content": full_response
             })
 
-            if voice_enabled and full_response.strip():
-                speak_in_browser(full_response)
+            if voice_enabled:
+                play_voice(full_response)
 
         except requests.exceptions.ConnectionError:
-            st.error("No se pudo conectar con Ollama. Comprueba que Ollama está abierto.")
+            st.error("No se pudo conectar con Ollama o ElevenLabs.")
 
         except requests.exceptions.HTTPError as e:
-            st.error(f"Error HTTP al llamar a Ollama: {e}")
+            st.error(f"Error HTTP: {e}")
 
         except Exception as e:
             st.error(f"Error inesperado: {e}")
