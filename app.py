@@ -6,17 +6,12 @@ import requests
 import streamlit as st
 from dotenv import load_dotenv
 
-# ----------------------------
-# Configuración
-# ----------------------------
 from pathlib import Path
 from dotenv import load_dotenv
 
 env_path = Path(__file__).resolve().parent / ".env"
 load_dotenv(dotenv_path=env_path)
 
-print("ENV PATH:", env_path)
-print("KEY:", os.getenv("ELEVENLABS_API_KEY"))
 
 ELEVEN_API_KEY = os.getenv("ELEVENLABS_API_KEY")
 if not ELEVEN_API_KEY:
@@ -35,13 +30,10 @@ st.set_page_config(
     layout="centered"
 )
 
-st.title("🔥 Prometeo")
-st.caption("Llama local + voz estilo Jarvis")
+st.title("Prometeo")
+st.caption("Lumusa's Chatbot Personal - Powered by Ollama, ElevenLabs & Faster Whisper")
 
 
-# ----------------------------
-# Prompt
-# ----------------------------
 def build_prompt(messages):
     prompt = ""
 
@@ -56,10 +48,6 @@ def build_prompt(messages):
     prompt += "[Asistente]\n"
     return prompt
 
-
-# ----------------------------
-# Ollama streaming
-# ----------------------------
 def stream_llama(prompt, temperature=0.7):
     response = requests.post(
         OLLAMA_URL,
@@ -83,9 +71,6 @@ def stream_llama(prompt, temperature=0.7):
             yield data.get("response", "")
 
 
-# ----------------------------
-# ElevenLabs TTS
-# ----------------------------
 def generate_voice_audio(text):
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVEN_VOICE_ID}"
 
@@ -128,10 +113,6 @@ def play_voice(text):
 def split_sentences(text):
     return re.split(r"(?<=[.!?])\s+", text)
 
-
-# ----------------------------
-# Sidebar
-# ----------------------------
 with st.sidebar:
     st.header("Configuración")
 
@@ -159,24 +140,14 @@ with st.sidebar:
         st.rerun()
 
 
-# ----------------------------
-# Estado
-# ----------------------------
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
 
-# ----------------------------
-# Historial
-# ----------------------------
 for m in st.session_state.messages:
     with st.chat_message(m["role"]):
         st.markdown(m["content"])
 
-
-# ----------------------------
-# Chat
-# ----------------------------
 user_prompt = st.chat_input("Escribe algo...")
 
 if user_prompt:
